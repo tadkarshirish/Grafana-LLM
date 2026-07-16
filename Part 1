@@ -1,0 +1,347 @@
+Great. Let's build it properly. We'll make a working POC similar to Grafana Assistant.
+
+Goal of Part 1
+
+By the end of this part you'll have:
+
+✅ FastAPI server running
+✅ /chat API working
+✅ Configuration separated
+✅ Ready to integrate Mimir/Loki/Tempo in Part 2
+✅ Ready to connect to Grafana Text Panel
+
+Step 1 Install Python
+
+Python 3.11 or above is recommended.
+
+Verify installation
+
+python --version
+
+or
+
+python3 --version
+
+Expected
+
+Python 3.11.x
+Step 2 Create Project Folder
+mkdir observability-ai
+cd observability-ai
+
+
+Step 3 Create Virtual Environment
+
+Windows
+
+python -m venv venv
+
+Linux
+
+python3 -m venv venv
+
+Activate
+
+Windows
+
+venv\Scripts\activate
+
+Linux
+
+source venv/bin/activate
+
+You'll see
+
+(venv)
+Step 4 Create Folder Structure
+observability-ai/
+
+│
+
+├── app.py
+
+├── config.py
+
+├── requirements.txt
+
+│
+
+├── services/
+
+│      __init__.py
+
+│      mimir.py
+
+│      loki.py
+
+│      tempo.py
+
+│      llm.py
+
+│
+
+├── utils/
+
+│      __init__.py
+
+│      intent.py
+
+│      prompt_builder.py
+
+│
+
+├── templates/
+
+│
+
+└── static/
+
+Create folders
+
+mkdir services
+mkdir utils
+mkdir templates
+mkdir static
+
+Create files
+
+Windows
+
+type nul > app.py
+type nul > config.py
+type nul > requirements.txt
+type nul > services\__init__.py
+type nul > services\mimir.py
+type nul > services\loki.py
+type nul > services\tempo.py
+type nul > services\llm.py
+type nul > utils\__init__.py
+type nul > utils\intent.py
+type nul > utils\prompt_builder.py
+
+Linux
+
+touch app.py
+touch config.py
+touch requirements.txt
+touch services/__init__.py
+touch services/mimir.py
+touch services/loki.py
+touch services/tempo.py
+touch services/llm.py
+touch utils/__init__.py
+touch utils/intent.py
+touch utils/prompt_builder.py
+
+
+Step 5 requirements.txt
+fastapi==0.116.1
+
+uvicorn==0.35.0
+
+requests==2.32.4
+
+python-dotenv==1.1.1
+
+pydantic==2.11.7
+
+Install
+
+pip install -r requirements.txt
+Step 6 config.py
+
+Keep everything configurable.
+
+import os
+
+# --------------------------
+# Grafana
+# --------------------------
+
+GRAFANA_URL = "http://localhost:3000"
+
+GRAFANA_TOKEN = "YOUR_GRAFANA_TOKEN"
+
+# --------------------------
+# Mimir
+# --------------------------
+
+MIMIR_URL = "http://localhost:9009"
+
+# --------------------------
+# Loki
+# --------------------------
+
+LOKI_URL = "http://localhost:3100"
+
+# --------------------------
+# Tempo
+# --------------------------
+
+TEMPO_URL = "http://localhost:3200"
+
+# --------------------------
+# LLM
+# --------------------------
+
+LLM_URL = "http://localhost:11434/v1/chat/completions"
+
+LLM_MODEL = "llama3.1"
+
+# --------------------------
+# HTTP Headers
+# --------------------------
+
+HEADERS = {
+
+    "Authorization": f"Bearer {GRAFANA_TOKEN}",
+
+    "Content-Type": "application/json"
+
+}
+
+Later you'll replace these with your actual URLs.
+
+Step 7 app.py
+
+This is the main FastAPI application.
+
+from fastapi import FastAPI
+from pydantic import BaseModel
+
+app = FastAPI(
+    title="Observability AI",
+    version="1.0"
+)
+
+
+# ---------------------------
+# Request Model
+# ---------------------------
+
+class ChatRequest(BaseModel):
+
+    question: str
+
+
+# ---------------------------
+# Response Model
+# ---------------------------
+
+class ChatResponse(BaseModel):
+
+    answer: str
+
+
+# ---------------------------
+# Health Check
+# ---------------------------
+
+@app.get("/")
+
+def root():
+
+    return {
+
+        "status": "Running",
+
+        "application": "Observability AI"
+
+    }
+
+
+# ---------------------------
+# Chat Endpoint
+# ---------------------------
+
+@app.post("/chat")
+
+def chat(request: ChatRequest):
+
+    question = request.question
+
+    print("User Question :", question)
+
+    # Temporary response
+
+    response = ChatResponse(
+
+        answer=f"You asked : {question}"
+
+    )
+
+    return response
+
+At this stage, it simply echoes the user's question.
+
+Step 8 Run the Server
+uvicorn app:app --reload
+
+Expected output:
+
+INFO: Uvicorn running on
+
+http://127.0.0.1:8000
+Step 9 Test in Browser
+
+Open:
+
+http://localhost:8000
+
+Expected:
+
+{
+  "status":"Running",
+  "application":"Observability AI"
+}
+Step 10 Open Swagger UI
+http://localhost:8000/docs
+
+You'll see interactive API documentation.
+
+Test the /chat endpoint with:
+
+{
+    "question":"Which pod has highest CPU?"
+}
+
+Response:
+
+{
+    "answer":"You asked : Which pod has highest CPU?"
+}
+Step 11 Test Using cURL
+curl -X POST http://localhost:8000/chat ^
+-H "Content-Type: application/json" ^
+-d "{\"question\":\"Highest CPU pod\"}"
+
+Linux:
+
+curl -X POST http://localhost:8000/chat \
+-H "Content-Type: application/json" \
+-d '{"question":"Highest CPU pod"}'
+
+Response:
+
+{
+   "answer":"You asked : Highest CPU pod"
+}
+Step 12 Test from Grafana Text Panel
+
+Update the JavaScript in your Grafana panel to call:
+
+const API = "http://localhost:8000/chat";
+
+When you type:
+
+Highest CPU pod
+
+The backend returns:
+
+You asked : Highest CPU pod
+
+This confirms the UI and backend are connected.
+
+
+
+
