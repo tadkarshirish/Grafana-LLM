@@ -1,0 +1,497 @@
+Absolutely. Since your goal is a real AI Observability Assistant, I'd actually make one important adjustment before continuing:
+
+We should not call the LLM directly after fetching data.
+
+We need a Context Builder between the datasource layer and the LLM.
+
+This is how enterprise AI observability products are typically structured.
+
+User Question
+      │
+      ▼
+Planner
+      │
+      ▼
+Execute Queries
+      │
+      ▼
+Context Builder   ← (Part 3)
+      │
+      ▼
+LLM
+      │
+      ▼
+Response
+
+The Context Builder is responsible for:
+
+Removing unnecessary fields
+Summarizing metrics
+Limiting logs
+Selecting relevant traces
+Building a prompt the LLM can reason over
+
+Without this layer, your LLM will receive large amounts of raw JSON, which is inefficient and expensive.
+
+Part 3 Goal
+
+By the end of Part 3, the backend should:
+
+User
+ │
+ ▼
+"Why is payment-service slow?"
+ │
+ ▼
+Planner
+ │
+ ▼
+Metrics Query
+Logs Query
+Trace Query
+ │
+ ▼
+Context Builder
+ │
+ ▼
+Return a structured context (not yet using the LLM)
+Step 1 – Updated Project Structure
+observability-ai/
+
+app.py
+
+config.py
+
+services/
+
+    mimir.py
+    loki.py
+    tempo.py
+    llm.py
+
+utils/
+
+    planner.py
+    query_library.py
+    formatter.py
+    context_builder.py
+Step 2 – Create context_builder.py
+
+This file combines data from all sources into a single object.
+
+# utils/context_builder.py
+
+def build(metrics=None, logs=None, traces=None):
+
+    context = {}
+
+    if metrics:
+        context["metrics"] = metrics
+
+    if logs:
+        context["logs"] = logs
+
+    if traces:
+        context["traces"] = traces
+
+    return context
+
+Simple for now.
+
+Later we'll make it much smarter.
+
+Step 3 – Planner Should Return Multiple Queries
+
+Instead of
+
+{
+    "datasource":"mimir",
+    "query":"highest_cpu"
+}
+
+return
+
+{
+    "queries":[
+
+        {
+            "datasource":"mimir",
+            "query":"highest_cpu"
+        },
+
+        {
+            "datasource":"mimir",
+            "query":"highest_memory"
+        }
+
+    ]
+}
+
+Why?
+
+Because one user question usually needs multiple metrics.
+
+Example:
+
+Highest CPU pod
+
+Maybe you also want memory.
+
+Later,
+
+Payment service slow
+
+needs
+
+CPU
+Memory
+Latency
+Error Rate
+Step 4 – Planner Example
+def plan(question):
+
+    q = question.lower()
+
+    if "cpu" in q:
+
+        return {
+
+            "queries":[
+
+                {
+                    "datasource":"mimir",
+
+                    "query":"highest_cpu"
+                },
+
+                {
+                    "datasource":"mimir",
+
+                    "query":"highest_memory"
+                }
+
+            ]
+
+        }
+
+    if "slow" in q:
+
+        return {
+
+            "queries":[
+
+                {
+                    "datasource":"mimir",
+
+                    "query":"highest_cpu"
+                },
+
+                {
+                    "datasource":"loki",
+
+                    "query":"latest_errors"
+                },
+
+                {
+                    "datasource":"tempo",
+
+                    "query":"slow_traces"
+                }
+
+            ]
+
+        }
+
+    return {
+
+        "queries":[]
+
+    }
+
+Notice:
+
+One question
+
+↓
+
+Many datasource queries
+
+Step 5 – Generic Executor
+
+Instead of
+
+highest_cpu()
+
+Create
+
+execute(
+    datasource,
+    query
+)
+
+Pseudo
+
+for each query
+
+↓
+
+Mimir ?
+
+↓
+
+Loki ?
+
+↓
+
+Tempo ?
+
+↓
+
+Collect Result
+Step 6 – app.py
+
+Instead of
+
+CPU
+
+↓
+
+Execute
+
+↓
+
+Return
+
+do
+
+Plan
+
+↓
+
+Loop
+
+↓
+
+Execute Every Query
+
+↓
+
+Collect Results
+
+↓
+
+Build Context
+
+↓
+
+Return
+
+Pseudo
+
+plan = planner.plan(question)
+
+context = {}
+
+for item in plan["queries"]:
+
+    if item["datasource"] == "mimir":
+
+        ...
+
+    elif item["datasource"] == "loki":
+
+        ...
+
+    elif item["datasource"] == "tempo":
+
+        ...
+
+Now your app is datasource-agnostic.
+
+Step 7 – Example Context
+
+Instead of returning three separate payloads,
+
+return one object.
+
+{
+    "metrics":{
+
+        "highest_cpu":[
+
+            {
+                "pod":"payment",
+
+                "cpu":0.82
+            }
+
+        ],
+
+        "highest_memory":[
+
+            {
+                "pod":"payment",
+
+                "memory":"2GB"
+            }
+
+        ]
+
+    },
+
+    "logs":{
+
+        "latest_errors":[
+
+            "DB Timeout",
+
+            "Connection Refused"
+
+        ]
+
+    },
+
+    "traces":{
+
+        "slow_traces":[
+
+            {
+
+                "service":"payment",
+
+                "latency":"3.4 sec"
+
+            }
+
+        ]
+
+    }
+
+}
+
+Now the backend already looks like an AI system.
+
+Step 8 – Reduce Log Size
+
+Never send
+
+3000 logs
+
+Instead
+
+Latest 20
+
+or
+
+Top 10 Errors
+
+or
+
+Error Summary
+
+For example
+
+latest_errors = latest_errors[:20]
+
+Very important.
+
+Step 9 – Summarize Metrics
+
+Instead of
+
+2000 metric points
+
+convert to
+
+Average CPU
+
+Maximum CPU
+
+Top Pod
+
+Example
+
+{
+    "average":63,
+
+    "maximum":94,
+
+    "top_pod":"payment"
+}
+
+This dramatically reduces prompt size later.
+
+Step 10 – Final Response (Before LLM)
+
+If user asks
+
+Why is payment-service slow?
+
+Your backend returns
+
+{
+    "question":"Why is payment-service slow?",
+
+    "context":{
+
+        "metrics":{
+
+            "highest_cpu":[
+
+                {
+
+                    "pod":"payment",
+
+                    "cpu":91
+
+                }
+
+            ],
+
+            "memory":72
+
+        },
+
+        "logs":[
+
+            "120 DB Timeout",
+
+            "35 Connection Refused"
+
+        ],
+
+        "traces":[
+
+            {
+
+                "span":"Postgres",
+
+                "latency":"3.2 sec"
+
+            }
+
+        ]
+
+    }
+
+}
+
+The LLM can now reason over this.
+
+What Comes Next (Part 4)
+
+Now that we have a clean context object, the next step is straightforward:
+
+Context Builder
+      │
+      ▼
+Prompt Builder
+      │
+      ▼
+LLM API
+      │
+      ▼
+Markdown Answer
+      │
+      ▼
+Grafana Chat UI
