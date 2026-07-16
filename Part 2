@@ -1,0 +1,543 @@
+Part 2 Goal
+
+We're NOT going to call the LLM yet.
+
+We'll only build the backend that returns telemetry in a structured format.
+
+Instead of:
+
+Highest CPU
+
+returning
+
+[
+ ...
+]
+
+it should return
+
+{
+    "intent":"metrics",
+
+    "query":"highest_cpu",
+
+    "data":[
+        ...
+    ]
+}
+
+Much better.
+
+Step 1 New Folder Structure
+observability-ai/
+
+app.py
+
+config.py
+
+services/
+
+    mimir.py
+
+    loki.py
+
+    tempo.py
+
+utils/
+
+    planner.py
+
+    query_library.py
+
+    formatter.py
+
+Notice
+
+No more
+
+intent.py
+
+Instead
+
+planner.py
+
+because eventually the LLM will become the planner.
+
+Step 2 planner.py
+
+Instead of returning
+
+cpu
+
+return a complete execution plan.
+
+def plan(question):
+
+    q=question.lower()
+
+    if "cpu" in q:
+
+        return{
+
+            "datasource":"mimir",
+
+            "query":"highest_cpu"
+
+        }
+
+    if "memory" in q:
+
+        return{
+
+            "datasource":"mimir",
+
+            "query":"highest_memory"
+
+        }
+
+    if "error" in q:
+
+        return{
+
+            "datasource":"loki",
+
+            "query":"latest_errors"
+
+        }
+
+    if "trace" in q:
+
+        return{
+
+            "datasource":"tempo",
+
+            "query":"slow_traces"
+
+        }
+
+    if "slow" in q:
+
+        return{
+
+            "datasource":"all",
+
+            "query":"root_cause"
+
+        }
+
+    return{
+
+        "datasource":"unknown"
+
+    }
+
+Notice
+
+We're planning
+
+not executing.
+
+Step 3 query_library.py
+
+Never hardcode PromQL inside Python functions.
+
+Store all queries here.
+
+PROMQL={
+
+"highest_cpu":
+
+"""
+
+topk(
+
+5,
+
+sum(rate(container_cpu_usage_seconds_total[5m]))
+
+by(pod)
+
+)
+
+""",
+
+"highest_memory":
+
+"""
+
+topk(
+
+5,
+
+container_memory_working_set_bytes
+
+)
+
+"""
+
+}
+
+Later we'll have
+
+LOGQL={
+
+"latest_errors":
+
+'{} |= "ERROR"'
+
+}
+
+and
+
+TRACEQL={
+
+"slow_traces":
+
+'duration>1s'
+
+}
+
+Now all queries are centralized.
+
+Step 4 mimir.py
+
+Instead of
+
+highest_cpu()
+
+we'll build a generic executor.
+
+import requests
+
+import config
+
+def execute(promql):
+
+    url=f"{config.MIMIR_URL}/prometheus/api/v1/query"
+
+    r=requests.get(
+
+        url,
+
+        params={
+
+            "query":promql
+
+        },
+
+        headers=config.HEADERS
+
+    )
+
+    return r.json()
+
+Only one function.
+
+Step 5 formatter.py
+
+The UI should never receive raw Mimir JSON.
+
+Create parser.
+
+def cpu(result):
+
+    output=[]
+
+    for row in result["data"]["result"]:
+
+        output.append({
+
+            "pod":
+
+            row["metric"]["pod"],
+
+            "cpu":
+
+            float(row["value"][1])
+
+        })
+
+    return output
+
+Later
+
+memory()
+
+logs()
+
+traces()
+
+Step 6 app.py
+
+Workflow becomes
+
+plan=planner.plan(question)
+
+↓
+
+lookup query
+
+↓
+
+execute query
+
+↓
+
+format response
+
+↓
+
+return
+
+No more huge
+
+if cpu
+
+if memory
+
+
+Pseudo
+
+plan=planner.plan(request.question)
+
+if plan["datasource"]=="mimir":
+
+    promql=PROMQL[
+
+        plan["query"]
+
+    ]
+
+    result=mimir.execute(promql)
+
+    formatted=formatter.cpu(result)
+
+    return{
+
+        "intent":"metrics",
+
+        "query":
+
+        plan["query"],
+
+        "data":
+
+        formatted
+
+    }
+
+Response
+
+{
+
+"intent":"metrics",
+
+"query":"highest_cpu",
+
+"data":[
+
+{
+
+"pod":"payment",
+
+"cpu":0.82
+
+},
+
+{
+
+"pod":"checkout",
+
+"cpu":0.71
+
+}
+
+]
+
+}
+
+Already much cleaner.
+
+Step 7 Add Time Range
+
+Planner should also return
+
+{
+
+"datasource":"mimir",
+
+"query":"highest_cpu",
+
+"time":"5m"
+
+}
+
+Later
+
+Last hour
+
+Yesterday
+
+24h
+
+7d
+
+
+No backend changes needed.
+
+Step 8 Add Namespace
+
+Planner
+
+{
+
+"datasource":"mimir",
+
+"query":"highest_cpu",
+
+"namespace":"payments"
+
+}
+
+Later
+
+PromQL
+
+becomes
+
+namespace="payments"
+
+Automatically.
+
+Step 9 Generic Flow
+
+Instead of
+
+CPU
+
+↓
+
+highest_cpu()
+
+↓
+
+done
+
+everything becomes generic.
+
+Planner
+
+↓
+
+Execution Plan
+
+↓
+
+Query Library
+
+↓
+
+Datasource Executor
+
+↓
+
+Formatter
+
+↓
+
+Response
+Why This Design Is Better
+
+When you add Loki later, you won't change app.py.
+
+You'll simply add new entries:
+
+Planner:
+
+"latest_errors"
+
+Query library:
+
+LOGQL["latest_errors"]
+
+Formatter:
+
+logs()
+
+Everything else remains the same.
+
+Part 3 Preview
+
+After this, the architecture naturally expands to:
+
+Question
+
+↓
+
+Planner
+
+↓
+
+Execution Plan
+
+↓
+
+Mimir
+
+↓
+
+Loki
+
+↓
+
+Tempo
+
+↓
+
+Context Builder
+
+↓
+
+LLM
+
+↓
+
+Markdown Response
+
+↓
+
+Grafana UI
+
+At that point, a question like:
+
+"Why is payment-service slow?"
+
+will produce a plan such as:
+
+{
+  "datasources": ["mimir", "loki", "tempo"],
+  "queries": [
+    {
+      "source": "mimir",
+      "id": "service_latency"
+    },
+    {
+      "source": "mimir",
+      "id": "service_cpu"
+    },
+    {
+      "source": "loki",
+      "id": "service_errors"
+    },
+    {
+      "source": "tempo",
+      "id": "slow_traces"
+    }
+  ],
+  "time_range": "1h",
+  "filters": {
+    "service": "payment-service"
+  }
+}
+
+Your backend executes that plan, summarizes the telemetry, and only then calls the LLM with concise, relevant context. That structure will scale from a handful of demo questions to a much more capable observability assistant without requiring major refactoring.
