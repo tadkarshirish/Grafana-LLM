@@ -1,0 +1,1589 @@
+Yes. Let's continue with Part 4.
+
+This is where we integrate Grafana Tempo so your backend can fetch distributed traces and answer questions such as:
+
+Show slow traces
+Which service has highest latency?
+Show failed traces
+Show traces for payment-service
+Why is payment-service slow? (Trace part only; LLM comes in Part 5.)
+Part 4 Goal
+
+By the end of Part 4:
+
+User
+
+↓
+
+"Show slow traces"
+
+↓
+
+FastAPI
+
+↓
+
+Intent
+
+↓
+
+Tempo
+
+↓
+
+TraceQL
+
+↓
+
+Tempo API
+
+↓
+
+Formatted JSON
+
+↓
+
+UI
+Step 1 Project Structure
+observability-ai/
+
+│
+
+├── app.py
+
+├── config.py
+
+├── services/
+
+│      mimir.py
+
+│      loki.py
+
+│      tempo.py
+
+│
+
+├── queries/
+
+│      promql.py
+
+│      logql.py
+
+│      traceql.py
+
+│
+
+├── utils/
+
+│      intent.py
+
+│      formatter.py
+Step 2 Update config.py
+
+Add Tempo URL.
+
+# Tempo
+
+TEMPO_URL="http://localhost:3200"
+
+HEADERS={
+
+    "Authorization":
+
+    f"Bearer {GRAFANA_TOKEN}"
+
+}
+
+If Tempo is behind Grafana Proxy
+
+http://grafana:3000/api/datasources/proxy/<tempo-id>
+
+we'll change only this URL.
+
+Everything else remains unchanged.
+
+Step 3 Create traceql.py
+
+Create
+
+queries/
+
+traceql.py
+TRACEQL={
+
+"slow_traces":
+
+"""
+
+{}
+
+| duration > 1s
+
+""",
+
+"failed_traces":
+
+"""
+
+{}
+
+| status = error
+
+"""
+
+}
+
+Later
+
+You may have
+
+service_latency
+
+database_calls
+
+http_requests
+
+payment_traces
+
+All queries stay here.
+
+Step 4 Create services/tempo.py
+
+Import
+
+import requests
+
+import config
+
+Generic executor
+
+def execute(query):
+
+    url=f"{config.TEMPO_URL}/api/search"
+
+    payload={
+
+        "q":query
+
+    }
+
+    r=requests.get(
+
+        url,
+
+        params=payload,
+
+        headers=config.HEADERS,
+
+        timeout=30
+
+    )
+
+    return r.json()
+
+Notice
+
+Exactly like
+
+mimir.execute()
+
+loki.execute()
+
+tempo.execute()
+
+Everything becomes generic.
+
+Step 5 Add Formatter
+
+Tempo returns a lot of JSON.
+
+Never return
+
+traceID
+
+resource
+
+attributes
+
+spans
+
+events
+
+links
+
+...
+
+Only keep useful fields.
+
+Create
+
+utils/
+
+formatter.py
+
+Add
+
+def traces(result):
+
+    output=[]
+
+    for trace in result["traces"]:
+
+        output.append({
+
+            "traceID":
+
+            trace["traceID"],
+
+            "service":
+
+            trace.get("rootServiceName"),
+
+            "operation":
+
+            trace.get("rootTraceName"),
+
+            "duration":
+
+            trace.get("durationMs")
+
+        })
+
+    return output
+
+Now UI receives
+
+[
+    {
+
+        "traceID":"4df45f",
+
+        "service":"payment",
+
+        "operation":"POST /pay",
+
+        "duration":3124
+
+    }
+
+]
+
+Much cleaner.
+
+Step 6 Update intent.py
+
+Add
+
+if "trace" in q:
+
+    return{
+
+        "datasource":"tempo",
+
+        "query":"slow_traces"
+
+    }
+
+if "latency" in q:
+
+    return{
+
+        "datasource":"tempo",
+
+        "query":"slow_traces"
+
+    }
+
+if "slow" in q:
+
+    return{
+
+        "datasource":"tempo",
+
+        "query":"slow_traces"
+
+    }
+
+Now
+
+Show slow traces
+
+↓
+
+Tempo
+
+Step 7 Update app.py
+
+Import
+
+from services import tempo
+
+from queries.traceql import TRACEQL
+
+Add
+
+if plan["datasource"]=="tempo":
+
+    traceql=TRACEQL[
+
+        plan["query"]
+
+    ]
+
+    result=tempo.execute(
+
+        traceql
+
+    )
+
+    return formatter.traces(
+
+        result
+
+    )
+
+Done.
+
+Step 8 Test
+
+Swagger
+
+POST
+
+/chat
+
+Question
+
+{
+
+"question":
+
+"Show slow traces"
+
+}
+
+Backend executes
+
+TraceQL
+
+↓
+
+Tempo
+
+↓
+
+Formatter
+
+Response
+
+[
+    {
+
+        "traceID":"8457d",
+
+        "service":"payment",
+
+        "operation":"POST /pay",
+
+        "duration":3255
+
+    },
+
+    {
+
+        "traceID":"765aa",
+
+        "service":"checkout",
+
+        "operation":"GET /cart",
+
+        "duration":2422
+
+    }
+
+]
+
+Another
+
+Show traces
+
+↓
+
+Same flow.
+
+Current Application Flow
+Question
+
+↓
+
+Intent
+
+↓
+
+Datasource
+
+↓
+
+PromQL / LogQL / TraceQL
+
+↓
+
+Datasource API
+
+↓
+
+Formatter
+
+↓
+
+JSON
+
+Notice
+
+Still
+
+NO LLM
+
+Current Supported Questions
+
+Metrics
+
+Highest CPU
+
+Highest Memory
+
+Logs
+
+Latest ERROR logs
+
+Latest WARN logs
+
+Traces
+
+Show traces
+
+Show slow traces
+
+Latency
+
+Failed traces
+
+Already enough
+
+for a good demo.
+
+Folder Status
+queries/
+
+    promql.py
+
+    logql.py
+
+    traceql.py
+services/
+
+    mimir.py
+
+    loki.py
+
+    tempo.py
+utils/
+
+    intent.py
+
+    formatter.py
+
+Everything is modular.
+
+Part 5 Preview (LLM Integration)
+
+This is where the project becomes an AI Observability Assistant.
+
+We'll add:
+
+prompt_builder.py
+
+llm.py
+
+The flow will be:
+
+User
+
+↓
+
+Question
+
+↓
+
+Intent
+
+↓
+
+Mimir
+
+↓
+
+Loki
+
+↓
+
+Tempo
+
+↓
+
+Prompt Builder
+
+↓
+
+LLM
+
+↓
+
+AI Summary
+
+↓
+
+Grafana Chat
+
+For example:
+
+Why is payment-service slow?
+
+The backend will gather:
+
+CPU
+
+91%
+Memory
+
+72%
+120 DB Timeout
+Slow PostgreSQL span
+
+3.2 sec
+
+It will then build a structured prompt and send it to your LLM API, which returns a concise explanation and recommendations. At that point, your Grafana chat panel starts behaving like an AI-powered observability assistant rather than a simple query interface.
+
+One Recommendation Before Moving to Part 5
+
+Since you've mentioned that you already have an LLM API available, I suggest a small enhancement in the next part: instead of sending plain text to the model, we'll send a structured JSON context (metrics, logs, traces, and the user's question). This makes the prompt more consistent and helps the LLM generate more reliable observability analyses.
+
+give part 5 details
+
+Excellent. Now we reach the most important part of the project.
+
+From this point, we're no longer just building an API—we're building an AI Observability Assistant.
+
+Before We Start
+
+I want to make one architectural change from the earlier plan because it will make your POC much more realistic.
+
+Instead of:
+
+Prompt Builder
+      ↓
+LLM
+
+we'll implement:
+
+Prompt Builder
+      ↓
+LLM Service
+      ↓
+Response Formatter
+
+Why?
+
+Because later you may switch between:
+
+Ollama
+OpenAI
+Azure OpenAI
+Gemini
+Claude
+
+Only llm.py changes.
+
+Everything else remains unchanged.
+
+This is how enterprise applications are designed.
+
+Part 5 Goal
+
+By the end of this part, this will work:
+
+User
+
+↓
+
+Why is payment-service slow?
+
+↓
+
+Planner
+
+↓
+
+Mimir
+
+↓
+
+Loki
+
+↓
+
+Tempo
+
+↓
+
+Prompt Builder
+
+↓
+
+LLM
+
+↓
+
+AI Answer
+
+↓
+
+Grafana
+Step 1 Final Folder Structure
+observability-ai/
+
+│
+
+├── app.py
+
+├── config.py
+
+├── requirements.txt
+
+│
+
+├── services/
+
+│      mimir.py
+
+│      loki.py
+
+│      tempo.py
+
+│      llm.py
+
+│
+
+├── utils/
+
+│      intent.py
+
+│      formatter.py
+
+│      prompt_builder.py
+
+│
+
+├── queries/
+
+│      promql.py
+
+│      logql.py
+
+│      traceql.py
+Step 2 Update config.py
+
+Add
+
+LLM_URL="http://localhost:11434/v1/chat/completions"
+
+LLM_MODEL="llama3.1"
+
+LLM_API_KEY=""
+
+If using OpenAI
+
+LLM_URL="https://api.openai.com/v1/chat/completions"
+
+No code changes elsewhere.
+
+Step 3 Create prompt_builder.py
+
+This is the most important file.
+
+Create
+
+utils/
+
+prompt_builder.py
+
+Create function
+
+def build(question,
+          metrics=None,
+          logs=None,
+          traces=None):
+
+Instead of building a huge prompt,
+
+build something structured.
+
+Example
+
+prompt=f"""
+
+You are an expert Site Reliability Engineer.
+
+Answer only using the provided telemetry.
+
+Question
+
+{question}
+
+Metrics
+
+{metrics}
+
+Logs
+
+{logs}
+
+Traces
+
+{traces}
+
+Provide
+
+Summary
+
+Root Cause
+
+Evidence
+
+Recommendation
+
+"""
+
+Return
+
+return prompt
+
+Done.
+
+Why This Prompt?
+
+Instead of
+
+CPU 90
+
+Memory 60
+
+Log ERROR
+
+Trace ...
+
+the LLM understands
+
+Question
+
+↓
+
+Metrics
+
+↓
+
+Logs
+
+↓
+
+Traces
+
+↓
+
+Instructions
+
+Much better reasoning.
+
+Step 4 Create llm.py
+
+Import
+
+import requests
+
+import config
+
+Create
+
+def ask(prompt):
+
+Body
+
+payload={
+
+"model":
+
+config.LLM_MODEL,
+
+"messages":[
+
+{
+
+"role":"system",
+
+"content":
+
+"You are an observability assistant."
+
+},
+
+{
+
+"role":"user",
+
+"content":prompt
+
+}
+
+],
+
+"temperature":0.2
+
+}
+
+Headers
+
+headers={
+
+"Content-Type":
+
+"application/json"
+
+}
+
+If API Key
+
+headers["Authorization"]=
+
+f"Bearer {config.LLM_API_KEY}"
+
+Call
+
+r=requests.post(
+
+config.LLM_URL,
+
+headers=headers,
+
+json=payload,
+
+timeout=60
+
+)
+
+Return
+
+return r.json()
+Step 5 Parse LLM Response
+
+Different APIs return different JSON.
+
+For OpenAI/Ollama
+
+answer=
+
+response["choices"][0]["message"]["content"]
+
+Return
+
+return answer
+
+Done.
+
+Step 6 Update app.py
+
+Workflow becomes
+
+Question
+
+↓
+
+Planner
+
+↓
+
+Metrics
+
+↓
+
+Logs
+
+↓
+
+Traces
+
+↓
+
+Prompt Builder
+
+↓
+
+LLM
+
+↓
+
+Answer
+
+Pseudo
+
+prompt=
+
+prompt_builder.build(
+
+question,
+
+metrics,
+
+logs,
+
+traces
+
+)
+
+answer=
+
+llm.ask(prompt)
+
+return{
+
+"answer":
+
+answer
+
+}
+
+Done.
+
+Step 7 Example Prompt
+
+Suppose
+
+CPU
+
+91%
+
+Memory
+
+72%
+
+Logs
+
+120 DB Timeout
+
+Trace
+
+PostgreSQL
+
+3.2 sec
+
+Prompt becomes
+
+You are an expert Site Reliability Engineer.
+
+Question
+
+Why is payment-service slow?
+
+Metrics
+
+CPU
+
+91%
+
+Memory
+
+72%
+
+Logs
+
+120 DB Timeout
+
+Traces
+
+Slowest Span
+
+PostgreSQL
+
+Latency
+
+3.2 sec
+
+Provide
+
+Summary
+
+Root Cause
+
+Evidence
+
+Recommendation
+
+Excellent prompt.
+
+Step 8 LLM Response
+
+Suppose
+
+Llama
+
+returns
+
+Summary
+
+Payment service is experiencing increased latency.
+
+Root Cause
+
+Database response time increased significantly.
+
+Evidence
+
+CPU utilization reached 91%.
+
+120 timeout errors were recorded.
+
+Trace analysis shows PostgreSQL spans averaging 3.2 seconds.
+
+Recommendation
+
+Investigate database performance.
+
+Check connection pool.
+
+Review slow SQL queries.
+
+Exactly what we want.
+
+Step 9 Return JSON
+
+Instead of
+
+string
+
+Return
+
+{
+"answer":
+
+"..."
+}
+
+Later
+
+We'll support Markdown.
+
+Step 10 Test
+
+Run
+
+uvicorn app:app --reload
+
+Swagger
+
+POST
+
+/chat
+
+Question
+
+{
+
+"question":
+
+"Why is payment-service slow?"
+
+}
+
+Backend
+
+↓
+
+Planner
+
+↓
+
+Mimir
+
+↓
+
+Loki
+
+↓
+
+Tempo
+
+↓
+
+Prompt
+
+↓
+
+LLM
+
+↓
+
+Answer
+
+Success.
+
+Current Architecture
+Grafana Chat
+
+↓
+
+FastAPI
+
+↓
+
+Planner
+
+↓
+
+Mimir
+
+↓
+
+Loki
+
+↓
+
+Tempo
+
+↓
+
+Prompt Builder
+
+↓
+
+LLM
+
+↓
+
+JSON
+
+↓
+
+Grafana
+
+This is already a working AI Observability Assistant POC.
+
+But I Want to Improve It Further (Recommended)
+
+The simple prompt_builder.build() that concatenates metrics, logs, and traces into a string works, but we can make it significantly better by sending structured JSON to the LLM instead of free-form text.
+
+For example, instead of:
+
+Metrics
+CPU 91%
+Memory 72%
+
+Logs
+120 DB Timeout
+
+send:
+
+{
+  "question": "Why is payment-service slow?",
+  "metrics": {
+    "cpu": 91,
+    "memory": 72
+  },
+  "logs": [
+    "120 DB Timeout"
+  ],
+  "traces": {
+    "slowest_span": "PostgreSQL",
+    "latency_ms": 3200
+  }
+}
+
+and instruct the model:
+
+"You are an expert SRE. Analyze the JSON telemetry and produce:
+
+Summary
+Root Cause
+Evidence
+Recommendations."
+
+Most modern LLMs reason very well over structured JSON, and this approach reduces ambiguity, makes prompts easier to evolve, and simplifies adding new telemetry fields in the future. It will also make your assistant much more reliable as you expand beyond this initial POC.
+
+give details for step 6
+
+Excellent. Step 6 is where everything comes together. This is the core of your application because it orchestrates the complete flow:
+
+User Question → Intent → Metrics/Logs/Traces → Prompt → LLM → Response
+
+Instead of the simplified pseudocode I gave earlier, let's implement it properly.
+
+Step 6 - Update app.py
+
+The flow should be:
+
+                User
+
+                  │
+
+                  ▼
+
+             /chat API
+
+                  │
+
+                  ▼
+
+        Detect Intent
+
+                  │
+
+                  ▼
+
+        Fetch Metrics
+
+        Fetch Logs
+
+        Fetch Traces
+
+                  │
+
+                  ▼
+
+      Build Prompt
+
+                  │
+
+                  ▼
+
+          Call LLM
+
+                  │
+
+                  ▼
+
+        Return Answer
+First Import Everything
+from fastapi import FastAPI
+from pydantic import BaseModel
+
+from utils.intent import detect_intent
+from utils.prompt_builder import build
+
+from services import mimir
+from services import loki
+from services import tempo
+from services import llm
+Request Model
+class ChatRequest(BaseModel):
+    question: str
+Response Model
+class ChatResponse(BaseModel):
+    answer: str
+Create FastAPI
+app = FastAPI(
+    title="Observability AI",
+    version="1.0"
+)
+Health API
+@app.get("/")
+def health():
+    return {
+        "status": "Running"
+    }
+Main Chat API
+
+Now we'll write the complete /chat endpoint.
+
+@app.post("/chat")
+def chat(request: ChatRequest):
+
+    question = request.question
+Step 1 Detect Intent
+    plan = detect_intent(question)
+
+Suppose the user asks:
+
+Why is payment-service slow?
+
+Planner returns:
+
+{
+    "metrics": True,
+    "logs": True,
+    "traces": True
+}
+Step 2 Create Empty Variables
+    metrics = None
+    logs = None
+    traces = None
+Step 3 Fetch Metrics
+    if plan["metrics"]:
+
+        metrics = mimir.get_metrics(question)
+
+Inside mimir.py
+
+This eventually executes
+
+PromQL
+
+↓
+
+Mimir API
+
+↓
+
+JSON
+
+Returns
+
+metrics = {
+
+    "cpu":91,
+
+    "memory":72,
+
+    "topPod":"payment"
+
+}
+Step 4 Fetch Logs
+    if plan["logs"]:
+
+        logs = loki.get_logs(question)
+
+Returns
+
+logs = [
+
+    "120 DB Timeout",
+
+    "42 Connection Refused"
+
+]
+Step 5 Fetch Traces
+    if plan["traces"]:
+
+        traces = tempo.get_traces(question)
+
+Returns
+
+traces = {
+
+    "service":"payment",
+
+    "latency":"3.2 sec",
+
+    "slowSpan":"PostgreSQL"
+
+}
+Step 6 Build Prompt
+
+Now combine everything.
+
+    prompt = build(
+
+        question=question,
+
+        metrics=metrics,
+
+        logs=logs,
+
+        traces=traces
+
+    )
+
+Prompt becomes
+
+Question
+
+Why is payment-service slow?
+
+Metrics
+
+CPU 91%
+
+Memory 72%
+
+Logs
+
+120 DB Timeout
+
+42 Connection Refused
+
+Traces
+
+PostgreSQL
+
+3.2 sec
+
+Provide
+
+Summary
+
+Root Cause
+
+Recommendation
+Step 7 Call LLM
+    answer = llm.ask(prompt)
+
+Inside
+
+llm.py
+
+it executes
+
+POST
+
+/chat/completions
+
+Returns
+
+Payment service latency increased because PostgreSQL became slow...
+Step 8 Return Response
+    return ChatResponse(
+        answer=answer
+    )
+
+Done.
+
+Complete app.py
+
+This is what it should look like:
+
+from fastapi import FastAPI
+from pydantic import BaseModel
+
+from utils.intent import detect_intent
+from utils.prompt_builder import build
+
+from services import mimir
+from services import loki
+from services import tempo
+from services import llm
+
+app = FastAPI()
+
+
+class ChatRequest(BaseModel):
+    question: str
+
+
+class ChatResponse(BaseModel):
+    answer: str
+
+
+@app.post("/chat")
+def chat(request: ChatRequest):
+
+    question = request.question
+
+    plan = detect_intent(question)
+
+    metrics = None
+    logs = None
+    traces = None
+
+    if plan["metrics"]:
+        metrics = mimir.get_metrics(question)
+
+    if plan["logs"]:
+        logs = loki.get_logs(question)
+
+    if plan["traces"]:
+        traces = tempo.get_traces(question)
+
+    prompt = build(
+        question,
+        metrics,
+        logs,
+        traces
+    )
+
+    answer = llm.ask(prompt)
+
+    return ChatResponse(
+        answer=answer
+    )
+Example Execution
+
+User asks
+
+Why is payment-service slow?
+
+↓
+
+Intent
+
+{
+    "metrics":True,
+    "logs":True,
+    "traces":True
+}
+
+↓
+
+Mimir
+
+{
+    "cpu":91,
+    "memory":72
+}
+
+↓
+
+Loki
+
+[
+    "120 DB Timeout"
+]
+
+↓
+
+Tempo
+
+{
+    "latency":"3.2 sec"
+}
+
+↓
+
+Prompt
+
+↓
+
+LLM
+
+↓
+
+Returns
+
+Payment-service is experiencing increased latency due to database timeouts.
+
+Evidence:
+• CPU reached 91%
+• 120 database timeout errors
+• PostgreSQL span latency averaged 3.2 seconds
+
+Recommendation:
+• Investigate PostgreSQL performance
+• Review connection pool utilization
+• Check slow SQL queries
+One improvement I'd make before Part 6
+
+Rather than making mimir.get_metrics(question), loki.get_logs(question), and tempo.get_traces(question) decide what to query based on the question, I would change their interfaces to accept a query identifier or execution plan.
+
+For example:
+
+metrics = mimir.execute(plan["metrics_queries"])
+logs = loki.execute(plan["log_queries"])
+traces = tempo.execute(plan["trace_queries"])
+
+That way, those service modules are responsible only for executing PromQL, LogQL, or TraceQL—not for interpreting natural language. This separation of responsibilities will make the codebase much easier to extend as you add more supported questions and observability use cases.
