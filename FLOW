@@ -1,0 +1,45 @@
+                 User
+
+                  │
+
+                  ▼
+
+         Grafana Chat UI
+
+                  │
+
+          POST /chat
+
+                  │
+
+                  ▼
+
+             FastAPI
+
+                  │
+
+        Query Planner (Intent)
+
+                  │
+
+        ┌─────────┼─────────┐
+
+        ▼         ▼         ▼
+
+     Mimir      Loki      Tempo
+
+        │         │         │
+
+        └─────────┼─────────┘
+
+                  ▼
+
+         Context Builder
+
+                  ▼
+
+            LLM API
+
+                  ▼
+
+         Formatted Answer
