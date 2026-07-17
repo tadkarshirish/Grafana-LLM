@@ -1,347 +1,501 @@
-Great. Let's build it properly. We'll make a working POC similar to Grafana Assistant.
+Part 1 Goal
 
-Goal of Part 1
+At the end of Part 1 you'll have
 
-By the end of this part you'll have:
+✓ FastAPI Project
 
-✅ FastAPI server running
-✅ /chat API working
-✅ Configuration separated
-✅ Ready to integrate Mimir/Loki/Tempo in Part 2
-✅ Ready to connect to Grafana Text Panel
+✓ Swagger UI
+
+✓ Health API
+
+✓ Chat API
+
+✓ Configuration
+
+✓ Project Structure
+
+✓ Ready for Mimir Integration
+
+No LLM yet.
+
+No Mimir yet.
+
+Just a clean foundation.
 
 Step 1 Install Python
 
-Python 3.11 or above is recommended.
+Python 3.11+
 
-Verify installation
+Verify
 
 python --version
-
-or
-
-python3 --version
-
-Expected
-
-Python 3.11.x
-Step 2 Create Project Folder
+Step 2 Create Project
 mkdir observability-ai
+
 cd observability-ai
-
-
 Step 3 Create Virtual Environment
 
 Windows
 
 python -m venv venv
 
-Linux
-
-python3 -m venv venv
-
 Activate
-
-Windows
 
 venv\Scripts\activate
 
 Linux
 
+python3 -m venv venv
+
 source venv/bin/activate
-
-You'll see
-
-(venv)
 Step 4 Create Folder Structure
 observability-ai/
 
 │
 
-├── app.py
+app.py
 
-├── config.py
+config.py
 
-├── requirements.txt
-
-│
-
-├── services/
-
-│      __init__.py
-
-│      mimir.py
-
-│      loki.py
-
-│      tempo.py
-
-│      llm.py
+requirements.txt
 
 │
 
-├── utils/
+services/
 
-│      __init__.py
-
-│      intent.py
-
-│      prompt_builder.py
+    __init__.py
 
 │
 
-├── templates/
+queries/
+
+    __init__.py
 
 │
 
-└── static/
+utils/
 
-Create folders
+    __init__.py
 
-mkdir services
-mkdir utils
-mkdir templates
-mkdir static
+│
 
-Create files
+static/
+
 
 Windows
+
+mkdir services
+mkdir queries
+mkdir utils
+mkdir static
 
 type nul > app.py
 type nul > config.py
 type nul > requirements.txt
+
 type nul > services\__init__.py
-type nul > services\mimir.py
-type nul > services\loki.py
-type nul > services\tempo.py
-type nul > services\llm.py
+type nul > queries\__init__.py
 type nul > utils\__init__.py
-type nul > utils\intent.py
-type nul > utils\prompt_builder.py
 
 Linux
+
+mkdir services
+mkdir queries
+mkdir utils
+mkdir static
 
 touch app.py
 touch config.py
 touch requirements.txt
+
 touch services/__init__.py
-touch services/mimir.py
-touch services/loki.py
-touch services/tempo.py
-touch services/llm.py
+touch queries/__init__.py
 touch utils/__init__.py
-touch utils/intent.py
-touch utils/prompt_builder.py
-
-
 Step 5 requirements.txt
+
+Create
+
+requirements.txt
 fastapi==0.116.1
-
 uvicorn==0.35.0
-
 requests==2.32.4
-
-python-dotenv==1.1.1
-
 pydantic==2.11.7
+python-dotenv==1.1.1
 
 Install
 
 pip install -r requirements.txt
+
+Verify
+
+pip list
+
+You should see
+
+fastapi
+
+uvicorn
+
+requests
+
+pydantic
+
+python-dotenv
 Step 6 config.py
 
-Keep everything configurable.
+Create
 
-import os
+"""
+Application Configuration
 
-# --------------------------
+Modify only this file when changing
+Grafana URL
+LLM URL
+API Keys
+"""
+
+# -------------------------------------------------
 # Grafana
-# --------------------------
+# -------------------------------------------------
 
 GRAFANA_URL = "http://localhost:3000"
 
-GRAFANA_TOKEN = "YOUR_GRAFANA_TOKEN"
+GRAFANA_API_KEY = ""
 
-# --------------------------
+# -------------------------------------------------
 # Mimir
-# --------------------------
+
+# (Used in Part 2)
+
+# -------------------------------------------------
 
 MIMIR_URL = "http://localhost:9009"
 
-# --------------------------
+# -------------------------------------------------
 # Loki
-# --------------------------
+
+# (Future)
+
+# -------------------------------------------------
 
 LOKI_URL = "http://localhost:3100"
 
-# --------------------------
+# -------------------------------------------------
 # Tempo
-# --------------------------
+
+# (Future)
+
+# -------------------------------------------------
 
 TEMPO_URL = "http://localhost:3200"
 
-# --------------------------
+# -------------------------------------------------
 # LLM
-# --------------------------
+
+# (Used in Part 3)
+
+# -------------------------------------------------
 
 LLM_URL = "http://localhost:11434/v1/chat/completions"
 
 LLM_MODEL = "llama3.1"
 
-# --------------------------
+LLM_API_KEY = ""
+
+# -------------------------------------------------
+# Request Timeout
+
+# -------------------------------------------------
+
+TIMEOUT = 30
+
+# -------------------------------------------------
 # HTTP Headers
-# --------------------------
+
+# -------------------------------------------------
 
 HEADERS = {
 
-    "Authorization": f"Bearer {GRAFANA_TOKEN}",
+    "Authorization": f"Bearer {GRAFANA_API_KEY}",
 
     "Content-Type": "application/json"
 
 }
 
-Later you'll replace these with your actual URLs.
+Notice
+
+Later
+
+Only this file changes.
 
 Step 7 app.py
 
-This is the main FastAPI application.
+Create
 
 from fastapi import FastAPI
 from pydantic import BaseModel
 
+# --------------------------------------------------
+# FastAPI
+# --------------------------------------------------
+
 app = FastAPI(
+
     title="Observability AI",
+
+    description="AI powered observability assistant",
+
     version="1.0"
+
 )
 
-
-# ---------------------------
+# --------------------------------------------------
 # Request Model
-# ---------------------------
+# --------------------------------------------------
+
 
 class ChatRequest(BaseModel):
 
     question: str
 
 
-# ---------------------------
+# --------------------------------------------------
 # Response Model
-# ---------------------------
+# --------------------------------------------------
+
 
 class ChatResponse(BaseModel):
 
     answer: str
 
 
-# ---------------------------
+# --------------------------------------------------
 # Health Check
-# ---------------------------
+# --------------------------------------------------
+
 
 @app.get("/")
 
-def root():
+
+def health():
 
     return {
 
-        "status": "Running",
+        "status": "UP",
 
         "application": "Observability AI"
 
     }
 
 
-# ---------------------------
+# --------------------------------------------------
 # Chat Endpoint
-# ---------------------------
+# --------------------------------------------------
 
-@app.post("/chat")
+
+@app.post("/chat", response_model=ChatResponse)
+
 
 def chat(request: ChatRequest):
 
     question = request.question
 
-    print("User Question :", question)
+    print(f"Question : {question}")
 
-    # Temporary response
+    return ChatResponse(
 
-    response = ChatResponse(
-
-        answer=f"You asked : {question}"
+        answer=f"Received question : {question}"
 
     )
 
-    return response
+Notice
 
-At this stage, it simply echoes the user's question.
+No business logic here.
 
-Step 8 Run the Server
+Later
+
+Only 4-5 lines change.
+
+Step 8 Run Server
 uvicorn app:app --reload
 
-Expected output:
+Console
 
-INFO: Uvicorn running on
+INFO:     Started server process
+
+INFO:     Application startup complete
+
+INFO:     Uvicorn running on
 
 http://127.0.0.1:8000
-Step 9 Test in Browser
+Step 9 Test Browser
 
-Open:
+Open
 
 http://localhost:8000
 
-Expected:
+Expected
 
 {
-  "status":"Running",
-  "application":"Observability AI"
+  "detail":"Not Found"
 }
-Step 10 Open Swagger UI
+
+Good.
+
+Health API
+
+http://localhost:8000/
+
+Response
+
+{
+
+"status":"UP",
+
+"application":"Observability AI"
+
+}
+Step 10 Swagger
 http://localhost:8000/docs
 
-You'll see interactive API documentation.
+You'll see
 
-Test the /chat endpoint with:
+POST /chat
 
-{
-    "question":"Which pod has highest CPU?"
-}
+GET /
+Step 11 Test Chat
 
-Response:
-
-{
-    "answer":"You asked : Which pod has highest CPU?"
-}
-Step 11 Test Using cURL
-curl -X POST http://localhost:8000/chat ^
--H "Content-Type: application/json" ^
--d "{\"question\":\"Highest CPU pod\"}"
-
-Linux:
-
-curl -X POST http://localhost:8000/chat \
--H "Content-Type: application/json" \
--d '{"question":"Highest CPU pod"}'
-
-Response:
+Request
 
 {
-   "answer":"You asked : Highest CPU pod"
+
+"question":"Highest CPU Pod"
+
 }
-Step 12 Test from Grafana Text Panel
 
-Update the JavaScript in your Grafana panel to call:
+Response
 
-const API = "http://localhost:8000/chat";
+{
 
-When you type:
+"answer":"Received question : Highest CPU Pod"
 
-Highest CPU pod
+}
 
-The backend returns:
+Perfect.
 
-You asked : Highest CPU pod
+Step 12 Verify Project
 
-This confirms the UI and backend are connected.
+Your project should now look like
 
+observability-ai/
 
+│
 
+app.py
 
+config.py
+
+requirements.txt
+
+│
+
+services/
+
+│      __init__.py
+
+│
+
+queries/
+
+│      __init__.py
+
+│
+
+utils/
+
+│      __init__.py
+
+│
+
+static/
+
+│
+
+venv/
+Current Flow
+User
+
+↓
+
+POST /chat
+
+↓
+
+FastAPI
+
+↓
+
+Echo Response
+
+Simple.
+
+Stable.
+
+Ready.
+
+Why This Design?
+
+Notice something important.
+
+app.py currently contains zero observability logic.
+
+Later
+
+instead of
+
+return ChatResponse(
+    answer="Received..."
+)
+
+we'll simply do
+
+intent = detect_intent(question)
+
+query = get_promql(intent)
+
+metrics = mimir.execute(query)
+
+prompt = build_prompt(metrics)
+
+answer = llm.ask(prompt)
+
+return ChatResponse(answer=answer)
+
+We won't have to change the project structure or the API surface at all.
+
+Part 2 Preview
+
+In Part 2, we'll add the first real observability capability:
+
+services/
+    mimir.py
+
+queries/
+    promql.py
+
+utils/
+    intent.py
+    formatter.py
+
+At the end of Part 2, you'll be able to type:
+
+Highest CPU Pod
+
+and the backend will:
+
+Detect the intent.
+Select the appropriate PromQL query.
+Execute it against Grafana Mimir.
+Format the results into a clean metrics summary.
+
+We'll still return the metrics directly at that stage. The LLM will be introduced in Part 3 once the metrics pipeline is working reliably.
