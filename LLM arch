@@ -1,0 +1,2186 @@
+
+
+https://chatgpt.com/s/t_6a7dfadd8f148191ba20d37598deb8d2
+
+
+Below is a **self-contained technical specification / master prompt** you can give to other AI models such as ChatGPT, Claude, Gemini, Cursor, Copilot, etc. It contains the context, architecture, requirements, workflow, technology choices, constraints, and expected implementation approach.
+
+You can copy everything from **“MASTER PROJECT CONTEXT”** onward and provide it to another AI.
+
+# Observability SRE Agent — Master Project Context
+
+## 1. Project objective
+
+We want to build an **AI-powered Observability SRE Agent** for our Kubernetes-based application environment.
+
+Our organization already has a centralized observability stack:
+
+```text
+Applications / Kubernetes
+        │
+        ├──────── Metrics ───────► Prometheus ─────► Grafana Mimir
+        │
+        ├──────── Logs ──────────► Fluentd ────────► Grafana Loki
+        │
+        └──────── Traces ────────► OpenTelemetry ──► Grafana Tempo
+```
+
+We want to add an AI-driven SRE layer above this observability platform.
+
+The agent should:
+
+```text
+Observe
+   ↓
+Understand
+   ↓
+Investigate
+   ↓
+Correlate
+   ↓
+Diagnose
+   ↓
+Explain
+   ↓
+Recommend actions
+```
+
+Initially, the agent must be **read-only** and must **recommend actions**, not execute remediation automatically.
+
+---
+
+# 2. Existing observability environment
+
+## Metrics
+
+We use:
+
+```text
+Prometheus
+    ↓
+Grafana Mimir
+```
+
+Prometheus collects metrics from Kubernetes and applications.
+
+Mimir acts as the long-term metrics backend.
+
+Typical metrics may include:
+
+```text
+HTTP request rate
+HTTP error rate
+HTTP status codes
+latency
+CPU
+memory
+pod restarts
+availability
+network metrics
+Kubernetes resource metrics
+custom application metrics
+```
+
+---
+
+## Logs
+
+We use:
+
+```text
+Applications
+    ↓
+Fluentd
+    ↓
+Grafana Loki
+```
+
+Loki contains application and infrastructure logs.
+
+Typical log information:
+
+```text
+exceptions
+HTTP errors
+timeouts
+database failures
+connection errors
+application errors
+authentication errors
+configuration errors
+startup/shutdown messages
+```
+
+---
+
+## Traces
+
+We use:
+
+```text
+Applications
+    ↓
+OpenTelemetry
+    ↓
+Grafana Tempo
+```
+
+Tempo contains distributed traces.
+
+Traces are important for identifying:
+
+```text
+request path
+service dependencies
+slow downstream services
+failed spans
+latency contribution
+cross-service failures
+```
+
+---
+
+# 3. Application identification model
+
+Our application environment primarily uses four labels:
+
+```text
+app
+bu
+svc
+env
+```
+
+Meaning:
+
+```text
+app = application
+bu  = business unit
+svc = service
+env = environment
+```
+
+A single application can contain multiple services.
+
+Example:
+
+```text
+bu  = banking
+app = payment-platform
+env = prod
+
+services:
+    payment-api
+    payment-worker
+    payment-gateway
+    payment-db
+```
+
+Therefore the logical application structure is:
+
+```text
+BU
+ │
+ └── APP
+      │
+      ├── SERVICE 1
+      ├── SERVICE 2
+      ├── SERVICE 3
+      └── SERVICE N
+```
+
+The agent must understand that **one app can contain many services**.
+
+This is critical for cross-service/root-cause analysis.
+
+---
+
+# 4. User interaction
+
+The user can ask questions such as:
+
+```text
+Why is payment-api slow?
+
+Why are errors increasing?
+
+Why is payment-platform degraded?
+
+Which service is causing the problem?
+
+What caused the increase in 5xx?
+
+Is there any issue with payment-api?
+
+What should I check first?
+
+Which downstream service is causing latency?
+
+```
+
+The request contains observability context.
+
+Example:
+
+```json
+{
+  "bu": "banking",
+  "app": "payment-platform",
+  "svc": "payment-api",
+  "env": "prod",
+  "start_time": "2026-08-13T14:00:00Z",
+  "end_time": "2026-08-13T14:30:00Z",
+  "question": "Why is payment-api latency high?"
+}
+```
+
+`svc` should be optional.
+
+For example:
+
+```json
+{
+  "bu": "banking",
+  "app": "payment-platform",
+  "svc": null,
+  "env": "prod"
+}
+```
+
+means:
+
+> Analyze the entire application and determine which service is responsible.
+
+---
+
+# 5. Existing LLM
+
+We already have an **organization-provided LLM API**.
+
+The SRE agent must use this existing LLM instead of introducing another hosted LLM.
+
+The organization LLM should be responsible for:
+
+```text
+intent understanding
+investigation planning
+tool selection
+hypothesis generation
+evidence evaluation
+root-cause reasoning
+recommendation generation
+```
+
+The LLM should NOT directly access Mimir/Loki/Tempo.
+
+Instead it should interact through Grafana MCP.
+
+---
+
+# 6. Grafana MCP
+
+We want **Grafana MCP to be the middle layer between the AI agent and the observability backend**.
+
+Desired architecture:
+
+```text
+Python Agent
+      │
+      ▼
+LangGraph
+      │
+      ▼
+Organization LLM
+      │
+      │ tool decision
+      ▼
+Grafana MCP
+      │
+      ├──── Metrics ────► Mimir
+      │
+      ├──── Logs ───────► Loki
+      │
+      └──── Traces ─────► Tempo
+```
+
+The Python code should not directly build separate Mimir/Loki/Tempo integrations unless there is a specific need.
+
+Grafana MCP should provide the abstraction over these observability sources.
+
+Important:
+
+**The exact MCP tool names must be discovered from our actual Grafana MCP server at runtime. Do not assume tool names.**
+
+---
+
+# 7. Programming language and framework
+
+Primary language:
+
+```text
+Python
+```
+
+API framework:
+
+```text
+FastAPI
+```
+
+Agent orchestration:
+
+```text
+LangGraph
+```
+
+LangChain may be used as a supporting library for:
+
+```text
+LLM abstraction
+messages
+tool definitions
+structured output
+prompt handling
+```
+
+But:
+
+> **LangGraph should be the primary agent orchestration framework.**
+
+---
+
+# 8. Why LangGraph
+
+This is not a simple chatbot.
+
+The agent needs to perform iterative investigation.
+
+Example:
+
+```text
+User:
+Why is payment-api slow?
+
+       ↓
+
+LLM
+"Check latency"
+
+       ↓
+
+Grafana MCP → Mimir
+
+       ↓
+
+Result:
+P95 latency increased
+
+       ↓
+
+LLM
+"Need downstream dependency information"
+
+       ↓
+
+Grafana MCP → Tempo
+
+       ↓
+
+Result:
+payment-db is slow
+
+       ↓
+
+LLM
+"Need evidence from logs"
+
+       ↓
+
+Grafana MCP → Loki
+
+       ↓
+
+Result:
+DB connection timeouts increased
+
+       ↓
+
+LLM
+"Evidence is sufficient"
+
+       ↓
+
+RCA
+```
+
+The workflow therefore contains:
+
+```text
+state
+conditional routing
+loops
+tool calls
+evidence accumulation
+iteration limits
+```
+
+LangGraph is intended to manage this investigation state and workflow.
+
+---
+
+# 9. High-level architecture
+
+Use this as the primary architecture:
+
+```text
+                              ┌───────────────────────┐
+                              │       SRE/User        │
+                              │                       │
+                              │ app                   │
+                              │ bu                    │
+                              │ svc                   │
+                              │ env                   │
+                              │ time range            │
+                              │ question              │
+                              └───────────┬───────────┘
+                                          │
+                                          ▼
+                              ┌───────────────────────┐
+                              │        FastAPI        │
+                              │   Request / API Layer │
+                              └───────────┬───────────┘
+                                          │
+                                          ▼
+                              ┌───────────────────────┐
+                              │       LangGraph       │
+                              │                       │
+                              │ Investigation State   │
+                              │ Workflow / Routing    │
+                              └───────────┬───────────┘
+                                          │
+                                          ▼
+                              ┌───────────────────────┐
+                              │ Organization LLM API  │
+                              │                       │
+                              │ Reasoning / Planning  │
+                              └───────────┬───────────┘
+                                          │
+                                  Tool decision
+                                          │
+                                          ▼
+                              ┌───────────────────────┐
+                              │    Controlled MCP     │
+                              │     Tool Wrapper      │
+                              └───────────┬───────────┘
+                                          │
+                                          ▼
+                              ┌───────────────────────┐
+                              │      Grafana MCP      │
+                              └───────────┬───────────┘
+                                          │
+                     ┌────────────────────┼────────────────────┐
+                     ▼                    ▼                    ▼
+                  Mimir                 Loki                 Tempo
+                Metrics                 Logs                Traces
+                     │                    │                    │
+                     └────────────────────┼────────────────────┘
+                                          │
+                                          ▼
+                              ┌───────────────────────┐
+                              │ Telemetry Normalizer  │
+                              │ / Evidence Builder    │
+                              └───────────┬───────────┘
+                                          │
+                                          ▼
+                              ┌───────────────────────┐
+                              │      LangGraph        │
+                              │   Shared State        │
+                              └───────────┬───────────┘
+                                          │
+                                          ▼
+                              ┌───────────────────────┐
+                              │      LLM Judge         │
+                              │ Is evidence enough?    │
+                              └──────┬───────────┬────┘
+                                     │           │
+                                insufficient   sufficient
+                                     │           │
+                                     ▼           ▼
+                              More investigation RCA
+                                     │           │
+                                     └──────┐    │
+                                            │    ▼
+                                            │ Recommendations
+                                            │    │
+                                            └───►│
+                                                 ▼
+                                      Structured SRE Response
+```
+
+---
+
+# 10. Core LangGraph workflow
+
+The recommended workflow:
+
+```text
+START
+  │
+  ▼
+validate_context
+  │
+  ▼
+understand_request
+  │
+  ▼
+create_investigation_plan
+  │
+  ▼
+baseline_metrics
+  │
+  ▼
+investigate_with_mcp
+  │
+  ▼
+correlate_evidence
+  │
+  ▼
+evaluate_evidence
+  │
+  ├──────── insufficient ────────► next_investigation
+  │                                      │
+  │                                      ▼
+  │                               investigate_with_mcp
+  │                                      │
+  │                                      └────────────┐
+  │                                                   │
+  └──────── sufficient ─────► root_cause_analysis     │
+                                  │                   │
+                                  ▼                   │
+                            recommendation            │
+                                  │                   │
+                                  ▼                   │
+                            final_response ◄──────────┘
+                                  │
+                                  ▼
+                                 END
+```
+
+---
+
+# 11. LangGraph state
+
+Recommended initial state:
+
+```python
+class InvestigationState(TypedDict, total=False):
+
+    # User context
+    question: str
+
+    bu: str
+    app: str
+    svc: str | None
+    env: str
+
+    start_time: str
+    end_time: str
+
+    # Investigation control
+    investigation_id: str
+    current_stage: str
+    iteration: int
+    max_iterations: int
+
+    # LLM
+    intent: dict
+    investigation_plan: list
+    next_action: dict | None
+
+    # Telemetry
+    metric_findings: list
+    log_findings: list
+    trace_findings: list
+
+    # Correlation
+    anomalies: list
+    dependencies: list
+    hypotheses: list
+    evidence: list
+
+    # Final analysis
+    root_cause: dict | None
+    impact: dict | None
+    recommendations: list
+
+    # Confidence
+    confidence: float
+
+    # Workflow controls
+    evidence_sufficient: bool
+    investigation_complete: bool
+    error: str | None
+```
+
+The state represents everything discovered during one investigation.
+
+---
+
+# 12. Node definitions
+
+## Node 1 — `validate_context`
+
+Purpose:
+
+Validate the incoming request.
+
+Required:
+
+```text
+bu
+app
+env
+start_time
+end_time
+question
+```
+
+Optional:
+
+```text
+svc
+```
+
+Responsibilities:
+
+```text
+validate time range
+validate required fields
+validate label format
+validate scope
+```
+
+Later it can verify:
+
+```text
+Does svc belong to app?
+Does app exist?
+Does env exist?
+```
+
+---
+
+# 13. Node 2 — `understand_request`
+
+The LLM converts natural language into structured intent.
+
+Input:
+
+```text
+question
+bu
+app
+svc
+env
+time range
+```
+
+Example:
+
+```text
+Question:
+Why is payment-api slow?
+```
+
+Expected output:
+
+```json
+{
+  "intent": "latency_investigation",
+  "priority_signal": "latency",
+  "signals_required": [
+    "metrics",
+    "traces",
+    "logs"
+  ]
+}
+```
+
+---
+
+# 14. Node 3 — `create_investigation_plan`
+
+The LLM creates a high-level investigation plan.
+
+Example:
+
+```json
+{
+  "plan": [
+    {
+      "step": 1,
+      "signal": "metrics",
+      "goal": "Determine whether latency is abnormal"
+    },
+    {
+      "step": 2,
+      "signal": "traces",
+      "goal": "Identify slow downstream dependency"
+    },
+    {
+      "step": 3,
+      "signal": "logs",
+      "goal": "Find supporting error patterns"
+    }
+  ]
+}
+```
+
+The plan should be dynamic.
+
+Do not force every investigation to run Metrics → Logs → Traces.
+
+For example:
+
+```text
+CPU problem → Mimir first
+
+Latency problem → Mimir + Tempo
+
+Application error → Mimir + Loki
+
+Dependency problem → Tempo first
+```
+
+---
+
+# 15. Node 4 — `baseline_metrics`
+
+First determine whether a meaningful anomaly exists.
+
+Possible dimensions:
+
+```text
+request rate
+error rate
+latency
+availability
+CPU
+memory
+pod restarts
+saturation
+```
+
+For latency:
+
+```text
+current p95
+historical/baseline p95
+deviation
+```
+
+For error rate:
+
+```text
+current error rate
+baseline error rate
+increase/deviation
+```
+
+The result should be normalized.
+
+Example:
+
+```json
+{
+  "metric": "http_p95_latency",
+  "current": 1.82,
+  "baseline": 0.24,
+  "unit": "seconds",
+  "change_percent": 658,
+  "anomaly": true
+}
+```
+
+Do not send huge raw metric payloads into the LLM.
+
+---
+
+# 16. Node 5 — `investigate_with_mcp`
+
+This is the primary tool execution node.
+
+The LLM decides something like:
+
+```json
+{
+  "signal": "metrics",
+  "operation": "latency_analysis"
+}
+```
+
+Python maps this to a controlled tool:
+
+```python
+query_metrics(...)
+```
+
+The Python tool wrapper then invokes Grafana MCP.
+
+Architecture:
+
+```text
+LLM
+ │
+ ▼
+LangGraph
+ │
+ ▼
+query_metrics()
+ │
+ ▼
+Grafana MCP
+ │
+ ▼
+Mimir
+```
+
+Equivalent tools should eventually include:
+
+```text
+query_metrics
+query_logs
+search_traces
+get_trace
+discover_labels
+```
+
+Potentially later:
+
+```text
+get_dashboard
+query_alerts
+get_datasource
+```
+
+But start with telemetry querying only.
+
+---
+
+# 17. Mimir interaction
+
+Metrics should be queried through Grafana MCP.
+
+Example query concept:
+
+```promql
+rate(http_requests_total{
+    app="payment-platform",
+    svc="payment-api",
+    env="prod"
+}[5m])
+```
+
+Latency:
+
+```promql
+histogram_quantile(
+  0.95,
+  sum(
+    rate(http_request_duration_seconds_bucket{
+      app="payment-platform",
+      svc="payment-api",
+      env="prod"
+    }[5m])
+  ) by (le)
+)
+```
+
+Important design rule:
+
+The LLM should **not be allowed unrestricted access to arbitrary metric labels or arbitrary PromQL without validation**.
+
+The controlled Python layer should ensure that:
+
+```text
+app
+bu
+svc
+env
+```
+
+remain inside the requested scope.
+
+---
+
+# 18. Loki interaction
+
+The agent can investigate logs when metrics or traces indicate a problem.
+
+Example conceptual LogQL:
+
+```logql
+{app="payment-platform", svc="payment-api", env="prod"}
+|= "timeout"
+```
+
+Or:
+
+```logql
+{app="payment-platform", svc="payment-api", env="prod"}
+|~ "(?i)(exception|error|timeout|connection refused)"
+```
+
+Again, normalize the results.
+
+Instead of sending:
+
+```text
+20,000 log entries
+```
+
+create summaries such as:
+
+```json
+{
+  "pattern": "database connection timeout",
+  "count": 1842,
+  "first_seen": "14:02:11",
+  "last_seen": "14:29:58",
+  "increase_factor": 57
+}
+```
+
+Potential log processing:
+
+```text
+Raw Loki logs
+      ↓
+group similar errors
+      ↓
+count occurrences
+      ↓
+extract top patterns
+      ↓
+time correlation
+      ↓
+LLM
+```
+
+---
+
+# 19. Tempo interaction
+
+Tempo is primarily used to understand:
+
+```text
+service dependencies
+request paths
+latency contribution
+failed spans
+downstream bottlenecks
+```
+
+Conceptually:
+
+```text
+payment-api
+     │
+     ├── auth-service      20ms
+     ├── fraud-service     50ms
+     └── payment-db      1700ms
+```
+
+Normalized result:
+
+```json
+{
+  "root_service": "payment-api",
+  "slow_dependency": "payment-db",
+  "root_duration_ms": 1840,
+  "dependency_duration_ms": 1690,
+  "dependency_share_percent": 91.8
+}
+```
+
+The agent can then use this finding to trigger a Loki investigation against the dependency.
+
+---
+
+# 20. Node 6 — `correlate_evidence`
+
+This node combines the three telemetry signals.
+
+Example:
+
+```text
+Mimir
+P95 latency +658%
+
+Tempo
+payment-db contributes 92% of request latency
+
+Loki
+DB timeout errors increased 57x
+```
+
+Build explicit evidence objects:
+
+```json
+{
+  "evidence": [
+    {
+      "source": "mimir",
+      "finding": "P95 latency increased 658%"
+    },
+    {
+      "source": "tempo",
+      "finding": "payment-db accounts for 92% of latency"
+    },
+    {
+      "source": "loki",
+      "finding": "DB timeout errors increased 57x"
+    }
+  ]
+}
+```
+
+This gives the LLM a structured evidence base.
+
+---
+
+# 21. Node 7 — `evaluate_evidence`
+
+Ask the LLM:
+
+```text
+Do we have sufficient evidence for a probable root cause?
+
+If not:
+What additional evidence should we collect?
+```
+
+Example:
+
+```json
+{
+  "sufficient": false,
+  "confidence": 0.62,
+  "next_action": {
+    "signal": "logs",
+    "goal": "Verify database connection timeout errors"
+  }
+}
+```
+
+Routing:
+
+```text
+sufficient = false
+       ↓
+next action
+       ↓
+MCP investigation
+```
+
+Or:
+
+```text
+sufficient = true
+       ↓
+RCA
+```
+
+---
+
+# 22. Investigation loop
+
+This is the most important LangGraph behavior.
+
+```text
+                 evaluate_evidence
+                         │
+                 ┌───────┴────────┐
+                 │                │
+             insufficient      sufficient
+                 │                │
+                 ▼                ▼
+             next_action          RCA
+                 │
+                 ▼
+              MCP tool
+                 │
+                 ▼
+            new evidence
+                 │
+                 ▼
+          evaluate_evidence
+```
+
+Add an iteration limit:
+
+```text
+max_iterations = 5
+```
+
+Never allow infinite tool loops.
+
+---
+
+# 23. Node 8 — `root_cause_analysis`
+
+The RCA node receives:
+
+```text
+context
+intent
+metrics
+logs
+traces
+anomalies
+dependencies
+evidence
+hypotheses
+```
+
+It should produce:
+
+```json
+{
+  "root_cause": {
+    "component": "payment-db",
+    "cause": "database connection saturation",
+    "confidence": 0.91
+  },
+  "symptoms": [
+    "API latency increased",
+    "5xx increased"
+  ],
+  "contributing_factors": [
+    "connection timeouts"
+  ]
+}
+```
+
+The LLM should be explicitly instructed:
+
+> Never claim a definitive root cause unless supported by evidence.
+
+It should be able to say:
+
+```json
+{
+  "root_cause": null,
+  "confidence": 0.41,
+  "status": "INCONCLUSIVE"
+}
+```
+
+---
+
+# 24. Node 9 — `recommendation`
+
+Do not generate remediation immediately after looking at raw telemetry.
+
+Generate it after RCA.
+
+Input:
+
+```text
+root cause
+confidence
+evidence
+impact
+environment
+service
+```
+
+Output:
+
+```json
+{
+  "recommendations": [
+    {
+      "priority": "P1",
+      "category": "investigate",
+      "action": "Check DB connection pool utilization",
+      "reason": "Connection timeout evidence indicates possible saturation",
+      "risk": "low"
+    },
+    {
+      "priority": "P2",
+      "category": "investigate",
+      "action": "Check database max connection limit",
+      "reason": "Validate capacity before changing pool size",
+      "risk": "low"
+    }
+  ]
+}
+```
+
+Possible categories:
+
+```text
+investigate
+remediate
+prevent
+monitor
+```
+
+---
+
+# 25. Node 10 — `final_response`
+
+Return a strict schema.
+
+Example:
+
+```json
+{
+  "investigation_id": "inc-20260813-001",
+  "status": "DEGRADED",
+  "severity": "HIGH",
+
+  "context": {
+    "bu": "banking",
+    "app": "payment-platform",
+    "svc": "payment-api",
+    "env": "prod",
+    "start_time": "2026-08-13T14:00:00Z",
+    "end_time": "2026-08-13T14:30:00Z"
+  },
+
+  "summary": "Payment API latency increased significantly.",
+
+  "root_cause": {
+    "component": "payment-db",
+    "description": "Database connection saturation is the most probable cause.",
+    "confidence": 0.91
+  },
+
+  "impact": {
+    "p95_latency": "1.82s",
+    "error_rate": "5.2%"
+  },
+
+  "evidence": [
+    {
+      "source": "mimir",
+      "finding": "P95 latency increased 658%"
+    },
+    {
+      "source": "tempo",
+      "finding": "payment-db contributes 92% of latency"
+    },
+    {
+      "source": "loki",
+      "finding": "DB timeout errors increased 57x"
+    }
+  ],
+
+  "recommendations": [
+    "Check DB connection pool utilization",
+    "Validate database connection limits",
+    "Review recent deployment/configuration changes"
+  ],
+
+  "additional_checks": []
+}
+```
+
+---
+
+# 26. Important architecture principle: controlled tools
+
+Do NOT design:
+
+```text
+LLM
+ │
+ └── unrestricted Grafana MCP
+```
+
+Instead:
+
+```text
+LLM
+ │
+ ▼
+LangGraph
+ │
+ ▼
+Controlled Python Tools
+ │
+ ├── query_metrics()
+ ├── query_logs()
+ ├── search_traces()
+ └── get_trace()
+ │
+ ▼
+Grafana MCP
+```
+
+The Python layer can enforce:
+
+```text
+correct app
+correct BU
+correct service
+correct environment
+correct time window
+read-only access
+query limits
+result limits
+timeouts
+```
+
+This is much safer and easier to debug.
+
+---
+
+# 27. Do not send raw telemetry directly to the LLM
+
+This is one of the most important technical requirements.
+
+Bad design:
+
+```text
+Mimir → 50k datapoints → LLM
+Loki → 20k logs → LLM
+Tempo → 100 traces → LLM
+```
+
+Better design:
+
+```text
+Mimir
+ ↓
+Python analysis
+ ↓
+anomalies / percent changes / summary
+ ↓
+LLM
+```
+
+```text
+Loki
+ ↓
+error grouping / pattern extraction / frequency
+ ↓
+LLM
+```
+
+```text
+Tempo
+ ↓
+dependency extraction / latency contribution
+ ↓
+LLM
+```
+
+The LLM should receive **evidence**, not an unprocessed telemetry dump.
+
+---
+
+# 28. Example complete investigation
+
+User asks:
+
+```text
+Why is order-service latency high in production?
+```
+
+Context:
+
+```text
+app = ecommerce
+svc = order-service
+env = prod
+```
+
+### Step 1
+
+LLM:
+
+```text
+Intent = latency investigation
+```
+
+### Step 2
+
+Mimir:
+
+```text
+P95 latency:
+250ms → 2.4s
+```
+
+### Step 3
+
+LLM:
+
+```text
+Latency anomaly confirmed.
+Investigate downstream dependencies.
+```
+
+### Step 4
+
+Tempo:
+
+```text
+order-service
+   │
+   ├── auth-service      40ms
+   ├── inventory-service 80ms
+   └── payment-service  2.1s
+```
+
+### Step 5
+
+LLM:
+
+```text
+Investigate payment-service.
+```
+
+### Step 6
+
+Loki:
+
+```text
+payment-service:
+connection pool exhausted
+```
+
+### Step 7
+
+Mimir:
+
+```text
+DB connections:
+99%
+```
+
+### Step 8
+
+LLM:
+
+```text
+Evidence sufficient.
+```
+
+### Step 9
+
+RCA:
+
+```text
+payment-service DB connection pool saturation
+```
+
+### Step 10
+
+Recommendations:
+
+```text
+1. Check current connection pool utilization.
+2. Validate DB max connection limits.
+3. Review recent deployment/config changes.
+4. Confirm DB capacity before increasing pool size.
+```
+
+---
+
+# 29. Recommended Python project structure
+
+```text
+observability-sre-agent/
+│
+├── app/
+│   │
+│   ├── main.py
+│   ├── config.py
+│   │
+│   ├── api/
+│   │   ├── __init__.py
+│   │   └── routes.py
+│   │
+│   ├── models/
+│   │   ├── __init__.py
+│   │   ├── request.py
+│   │   ├── response.py
+│   │   └── state.py
+│   │
+│   ├── agent/
+│   │   ├── __init__.py
+│   │   ├── graph.py
+│   │   ├── state.py
+│   │   ├── nodes.py
+│   │   ├── routing.py
+│   │   └── prompts.py
+│   │
+│   ├── llm/
+│   │   ├── __init__.py
+│   │   ├── client.py
+│   │   ├── models.py
+│   │   └── prompts.py
+│   │
+│   ├── mcp/
+│   │   ├── __init__.py
+│   │   ├── client.py
+│   │   ├── tools.py
+│   │   └── validators.py
+│   │
+│   ├── telemetry/
+│   │   ├── __init__.py
+│   │   ├── metrics.py
+│   │   ├── logs.py
+│   │   ├── traces.py
+│   │   ├── normalizer.py
+│   │   └── correlation.py
+│   │
+│   └── services/
+│       ├── baseline.py
+│       ├── evidence.py
+│       ├── rca.py
+│       └── recommendations.py
+│
+├── tests/
+│   ├── test_api.py
+│   ├── test_llm.py
+│   ├── test_mcp.py
+│   ├── test_metrics.py
+│   └── test_graph.py
+│
+├── requirements.txt
+├── .env.example
+├── Dockerfile
+└── README.md
+```
+
+---
+
+# 30. Configuration
+
+Environment variables should hold infrastructure configuration.
+
+Example:
+
+```text
+LLM_BASE_URL=
+LLM_API_KEY=
+LLM_MODEL=
+
+GRAFANA_MCP_URL=
+
+GRAFANA_URL=
+
+MAX_INVESTIGATION_ITERATIONS=5
+MCP_TIMEOUT_SECONDS=30
+LLM_TIMEOUT_SECONDS=60
+```
+
+Do not hard-code credentials or endpoints.
+
+---
+
+# 31. POC milestones
+
+## Milestone 1
+
+```text
+FastAPI
++
+Organization LLM
+```
+
+Test:
+
+```text
+question → structured intent
+```
+
+---
+
+## Milestone 2
+
+```text
+FastAPI
++
+LLM
++
+Grafana MCP
+```
+
+Test:
+
+```text
+Python → MCP → successful telemetry response
+```
+
+---
+
+## Milestone 3
+
+```text
+LangGraph
++
+LLM
++
+MCP
++
+Mimir
+```
+
+Test:
+
+```text
+Question
+ ↓
+LLM
+ ↓
+MCP
+ ↓
+Mimir
+ ↓
+Health analysis
+```
+
+---
+
+## Milestone 4
+
+Add Loki:
+
+```text
+Mimir + Loki
+```
+
+---
+
+## Milestone 5
+
+Add Tempo:
+
+```text
+Mimir + Loki + Tempo
+```
+
+---
+
+## Milestone 6
+
+Correlation:
+
+```text
+metrics
++
+logs
++
+traces
+ ↓
+evidence
+```
+
+---
+
+## Milestone 7
+
+RCA:
+
+```text
+evidence
+ ↓
+LLM
+ ↓
+root cause + confidence
+```
+
+---
+
+## Milestone 8
+
+Recommendations:
+
+```text
+RCA
+ ↓
+recommended actions
+```
+
+---
+
+## Milestone 9
+
+Investigation loop:
+
+```text
+LLM
+ ↓
+MCP
+ ↓
+evidence
+ ↓
+LLM
+ ↓
+more MCP if required
+ ↓
+RCA
+```
+
+---
+
+## Milestone 10
+
+Grafana UI:
+
+```text
+Grafana
+ ↓
+SRE Agent API
+ ↓
+LangGraph
+```
+
+---
+
+# 32. Phase-by-phase production roadmap
+
+### Phase 1 — Foundation
+
+```text
+Python
+FastAPI
+Pydantic
+configuration
+logging
+```
+
+### Phase 2 — LLM
+
+```text
+Organization LLM
+structured output
+intent detection
+prompt management
+```
+
+### Phase 3 — MCP
+
+```text
+MCP connection
+tool discovery
+read-only tool wrappers
+timeouts
+query validation
+```
+
+### Phase 4 — LangGraph
+
+```text
+state
+nodes
+edges
+conditional routing
+iteration limits
+```
+
+### Phase 5 — Mimir
+
+```text
+metric discovery
+metric query
+baseline
+anomaly detection
+```
+
+### Phase 6 — Loki
+
+```text
+log query
+pattern extraction
+error aggregation
+time correlation
+```
+
+### Phase 7 — Tempo
+
+```text
+trace search
+trace retrieval
+dependency analysis
+latency contribution
+```
+
+### Phase 8 — Correlation
+
+```text
+cross-signal evidence
+temporal correlation
+dependency correlation
+hypothesis generation
+```
+
+### Phase 9 — RCA
+
+```text
+root cause
+confidence
+evidence
+impact
+```
+
+### Phase 10 — Recommendations
+
+```text
+investigate
+remediate
+prevent
+monitor
+```
+
+### Phase 11 — Interface
+
+```text
+Grafana UI
+API
+chat interface
+```
+
+### Phase 12 — Production
+
+```text
+authentication
+authorization
+audit logging
+observability
+rate limiting
+caching
+timeouts
+error handling
+LLM cost/token control
+MCP security
+```
+
+### Phase 13 — Autonomous SRE
+
+Later:
+
+```text
+alerts
+deployment events
+Git changes
+Kubernetes events
+incident management
+human approval
+remediation
+verification
+```
+
+---
+
+# 33. Initial scope boundaries
+
+For Version 1:
+
+### Must have
+
+```text
+Python
+FastAPI
+LangGraph
+Organization LLM
+Grafana MCP
+Mimir
+Loki
+Tempo
+structured response
+RCA
+recommendations
+```
+
+### Must NOT have initially
+
+```text
+automatic pod restart
+automatic scaling
+automatic rollback
+automatic configuration change
+Kubernetes write access
+LLM direct infrastructure access
+unrestricted MCP tools
+```
+
+The first version should be:
+
+> **Read-only investigation + evidence-based recommendations.**
+
+---
+
+# 34. Security requirements
+
+Because this becomes an SRE system, security is important.
+
+The agent must enforce:
+
+```text
+Read-only telemetry access
+```
+
+The agent should never allow the LLM to:
+
+```text
+execute shell commands
+modify Kubernetes
+change Prometheus configuration
+modify Grafana
+restart services
+change deployments
+```
+
+at the initial stage.
+
+The Python tool layer should enforce:
+
+```text
+label scope
+time-range scope
+query size
+result size
+timeout
+tool allowlist
+```
+
+---
+
+# 35. Reliability requirements
+
+The agent should not hallucinate an RCA.
+
+Every RCA should contain:
+
+```text
+root cause
+confidence
+evidence
+data sources
+```
+
+Example:
+
+```text
+Root Cause:
+DB connection saturation
+
+Confidence:
+91%
+
+Evidence:
+1. Mimir shows DB latency increase
+2. Tempo shows DB consuming 92% request duration
+3. Loki shows connection timeout spike
+```
+
+If evidence is insufficient:
+
+```text
+Status:
+INCONCLUSIVE
+
+Confidence:
+42%
+
+Additional Investigation:
+Check database connection pool and recent configuration changes.
+```
+
+---
+
+# 36. Important design principles
+
+The AI implementing this project should follow these principles:
+
+### Principle 1
+
+**LLM is the reasoning engine, not the telemetry backend.**
+
+### Principle 2
+
+**Grafana MCP is the telemetry access layer.**
+
+### Principle 3
+
+**LangGraph controls state and workflow.**
+
+### Principle 4
+
+**Python controls security, validation, normalization, and infrastructure boundaries.**
+
+### Principle 5
+
+**Mimir/Loki/Tempo remain the source of truth for telemetry.**
+
+### Principle 6
+
+**The agent must reason from evidence.**
+
+### Principle 7
+
+**Don't send raw telemetry unnecessarily to the LLM.**
+
+### Principle 8
+
+**The agent must support iterative investigation.**
+
+### Principle 9
+
+**The first version is read-only.**
+
+### Principle 10
+
+**Recommendations should be separated from automated remediation.**
+
+---
+
+# 37. What I want the other AI model to help with
+
+When using this project context with another AI, ask it to help with one phase at a time.
+
+For example:
+
+> "Using the above architecture, implement Phase 1 in Python with FastAPI. Provide complete file structure, requirements.txt, configuration, Pydantic request/response models, and runnable code."
+
+Then:
+
+> "Now implement Phase 2. Integrate the organization LLM API without changing the existing architecture."
+
+Then:
+
+> "Now implement Grafana MCP integration. First design an MCP client that discovers the available tools from the configured Grafana MCP endpoint."
+
+Then:
+
+> "Now add LangGraph state and nodes."
+
+This is much safer than asking another AI:
+
+> "Build the complete SRE agent."
+
+because it will tend to generate a large amount of disconnected code.
+
+---
+
+# 38. Master instruction to give another AI
+
+You can add this at the bottom of the project context:
+
+> **You are helping implement an Observability SRE Agent described above. Do not redesign the architecture unless there is a strong technical reason. Work incrementally and preserve compatibility with the existing design. Use Python, FastAPI, LangGraph, LangChain components where useful, the organization's existing LLM API, and Grafana MCP. Mimir, Loki, and Tempo must be accessed through Grafana MCP wherever practical. Start with read-only capabilities. Do not invent Grafana MCP tool names; first inspect the configured MCP server's available tools. Keep infrastructure access behind controlled Python wrappers. Use Pydantic models for all major request, state, tool-result, and response schemas. Do not send large raw telemetry payloads to the LLM; normalize and summarize telemetry first. Make the agent evidence-driven and able to return INCONCLUSIVE when evidence is insufficient. Implement one phase at a time and provide complete runnable code for each phase, including file structure, dependencies, configuration, tests, and explanation of how the code connects to the next phase.**
+
+---
+
+# 39. One-page architecture summary
+
+```text
+                         OBSERVABILITY SRE AGENT
+
+ ┌─────────────────────────────────────────────────────────────────┐
+ │                           USER / SRE                             │
+ │                                                                 │
+ │ app + bu + svc + env + time range + natural language question  │
+ └───────────────────────────────┬─────────────────────────────────┘
+                                 │
+                                 ▼
+                        ┌─────────────────┐
+                        │    FastAPI      │
+                        └────────┬────────┘
+                                 │
+                                 ▼
+                        ┌─────────────────┐
+                        │   LangGraph     │
+                        │                 │
+                        │ State + Routing │
+                        └────────┬────────┘
+                                 │
+                                 ▼
+                        ┌─────────────────┐
+                        │ Organization LLM│
+                        │                 │
+                        │ Plan / Reason   │
+                        └────────┬────────┘
+                                 │
+                                 ▼
+                     ┌────────────────────────┐
+                     │ Controlled Python Tools│
+                     └───────────┬────────────┘
+                                 │
+                                 ▼
+                         ┌───────────────┐
+                         │  Grafana MCP  │
+                         └───────┬───────┘
+                                 │
+                ┌────────────────┼────────────────┐
+                │                │                │
+                ▼                ▼                ▼
+             MIMIR             LOKI             TEMPO
+            Metrics            Logs             Traces
+                │                │                │
+                └────────────────┼────────────────┘
+                                 │
+                                 ▼
+                       Telemetry Normalization
+                                 │
+                                 ▼
+                         Evidence Correlation
+                                 │
+                                 ▼
+                         LLM Evidence Judge
+                                 │
+                      ┌──────────┴──────────┐
+                      │                     │
+                 Need more data          Enough data
+                      │                     │
+                      ▼                     ▼
+                   MCP loop               RCA
+                                            │
+                                            ▼
+                                      Recommendations
+                                            │
+                                            ▼
+                                    Structured SRE Report
+```
+
+## The core loop
+
+```text
+QUESTION
+   ↓
+UNDERSTAND
+   ↓
+PLAN
+   ↓
+QUERY
+   ↓
+Mimir / Loki / Tempo
+   ↓
+NORMALIZE
+   ↓
+CORRELATE
+   ↓
+EVALUATE
+   ↓
+ ┌──────────────────────┐
+ │ Enough evidence?     │
+ └──────────┬───────────┘
+       NO   │   YES
+       │    │
+       ▼    ▼
+    QUERY   RCA
+       │    │
+       └────┘
+          ↓
+    RECOMMENDATIONS
+          ↓
+        RESULT
+```
+
+This is the architecture I would use as the **baseline technical design document** for your project.
